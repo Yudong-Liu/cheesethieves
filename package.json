@@ -1,0 +1,14 @@
+{
+  "name": "cheese-thief-h5",
+  "version": "1.0.0",
+  "description": "奶酪大盗 (Cheese Thief) 极简 Web H5 联机辅助工具",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev:test": "MIN_PLAYERS=2 node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
