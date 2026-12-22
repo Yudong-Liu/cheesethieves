@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>奶酪大盗 H5 联机助手</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { -webkit-touch-callout: none; -webkit-user-select: none; }
+  </style>
+</head>
+<body class="bg-black text-zinc-200 min-h-screen select-none">
+<div id="app" class="max-w-md mx-auto p-4 min-h-screen flex flex-col justify-between">
+
+  <!-- 1. 未进房：创建/加入 -->
+  <div v-if="!state" class="my-auto space-y-4">
+    <div class="text-center space-y-1">
+      <h1 class="text-3xl font-bold text-amber-400">🧀 奶酪大盗</h1>
+      <p class="text-xs text-zinc-500">线下聚会防作弊联机辅助工具</p>
+    </div>
+    <input v-model="name" maxlength="12" placeholder="输入你的昵称"
+      class="w-full p-3 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-amber-500" />
+    <div class="flex gap-2">
+      <input v-model="inputRoomCode" inputmode="numeric" maxlength="4" placeholder="4位房间号（新建留空）"
+        class="flex-1 p-3 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-amber-500" />
+      <button @click="joinRoom" class="px-5 py-3 rounded-lg bg-amber-500 active:bg-amber-600 text-black font-bold">
+        {{ inputRoomCode.trim() ? '加入' : '建房' }}
+      </button>
+    </div>
+    <p v-if="err" class="text-red-400 text-sm text-center">{{ err }}</p>
+  </div>
+
+  <!-- 2. 已进房 -->
+  <div v-else class="flex-1 flex flex-col gap-4">
+    <!-- 顶部信息栏 -->
+    <div class="flex justify-between items-center text-xs text-zinc-500 border-b border-zinc-800 pb-2">
+      <div class="flex items-center gap-2">
+        <span>房号 <strong class="text-amber-400 text-base font-mono">{{ state.roomCode }}</strong></span>
+        <button @click="copyInviteLink" class="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-300">
+          {{ copied ? '已复制' : '复制链接' }}
+        </button>
+      </div>
+      <div class="flex items-center gap-2">
+        <span v-if="isHost" class="text-emerald-400">🔊 播报机</span>
+        <span>{{ phaseLabel }}</span>
+        <button v-if="state.phase === 'LOBBY'" @click="leaveRoom" class="text-zinc-500 underline">退出</button>
+      </div>
+    </div>
+
+    <!-- 大厅阶段 -->
+    <div v-if="state.phase === 'LOBBY'" class="space-y-4">
+      <div class="grid grid-cols-2 gap-2">
+        <div v-for="p in state.players" :key="p.id" class="p-3 rounded-lg bg-zinc-900 flex justify-between items-center">
+          <span class="truncate">{{ p.name }} <span v-if="p.id === state.hostId" class="text-amber-400 text-xs">(房主)</span></span>
+          <span :class="p.online ? 'text-emerald-500' : 'text-red-500'" class="text-xs">{{ p.online ? '在线' : '离线' }}</span>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 space-y-1">
+        <div>💡 规则提示：4人局双骰无共犯；5-8人局单骰含共犯与独醒查验。</div>
+        <div>🔇 建议：仅房主手机开外放语音，其余人调低亮度并静音。</div>
+      </div>
+
+      <button v-if="isHost" @click="startGame" :disabled="state.players.length < state.minPlayers"
+        class="w-full py-3 rounded-lg bg-amber-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-black font-bold">
+        开始发牌（当前 {{ state.players.length }} 人，需 {{ state.minPlayers }}-8 人）
+      </button>
+      <p v-else class="text-center text-zinc-500 text-sm">等待房主开始游戏...</p>
+    </div>
+
+    <!-- 准备看牌阶段 -->
+    <div v-if="state.phase === 'PREPARE'" class="my-auto text-center space-y-6">
+      <p class="text-zinc-400 text-sm">请遮挡屏幕，按住下方卡片查看你的身份与点数</p>
+      <div @touchstart.prevent="revealCard = true" @touchend="revealCard = false" @touchcancel="revealCard = false"
+           @mousedown="revealCard = true" @mouseup="revealCard = false" @mouseleave="revealCard = false"
+           class="p-8 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+        <template v-if="revealCard">
+          <div class="text-2xl font-bold" :class="state.me.role === 'THIEF' ? 'text-red-400' : 'text-sky-400'">
+            {{ state.me.role === 'THIEF' ? '🕵️ 奶酪大盗' : '🐭 贪睡鼠' }}
+          </div>
+          <div class="text-4xl font-mono text-amber-400 mt-3">🎲 {{ state.me.dice.join(' / ') }} 点</div>
+        </template>
+        <div v-else class="text-zinc-600 py-6">👆 按住此处查看底牌</div>
+      </div>
+      <div class="text-xs text-zinc-500">
+        准备进度：{{ readyCount }} / {{ state.players.length }}
+      </div>
+      <button @click="emit('player_ready')" :disabled="state.me.ready"
+        class="w-full py-3 rounded-lg bg-emerald-600 disabled:bg-zinc-800 disabled:text-zinc-500 font-bold">
+        {{ state.me.ready ? '已准备，等待其他人...' : '记住了，点击准备' }}
+      </button>
+    </div>
+
+    <!-- 夜晚 1-6 点阶段（纯黑极暗配色，防屏幕反光照亮人脸） -->
+    <div v-if="state.phase === 'NIGHT_HOUR'" class="my-auto text-center space-y-5">
+      <div class="text-6xl font-mono text-zinc-700">{{ state.currentHour ? state.currentHour + ' 点' : '🌙' }}</div>
+
+      <template v-if="state.me.amIAwake">
+        <div class="p-4 rounded-xl bg-zinc-950 border border-amber-900/50 space-y-3">
+          <p class="text-amber-500 font-bold">轮到你醒来！请抬头环顾桌面</p>
+          <p class="text-sm text-zinc-400">
+            奶酪状态：{{ state.nightStatus.cheeseStillHere ? '🧀 还在桌上' : '💨 已被偷走' }}
+          </p>
+
+          <button v-if="state.me.canSteal" @click="emit('steal_cheese')"
+            class="w-full py-3 rounded-lg bg-red-900 active:bg-red-800 text-red-100 font-bold">
+            🧀 悄悄偷走奶酪
+          </button>
+
+          <div v-if="state.me.canPeek" class="space-y-2 pt-2">
+            <p class="text-xs text-sky-400">你独自醒来，点击一名玩家偷看其点数：</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button v-for="p in otherPlayers" :key="p.id" @click="emit('peek_player', { targetId: p.id })"
+                class="p-2 rounded bg-zinc-900 border border-zinc-700 text-sm">{{ p.name }}</button>
+            </div>
+          </div>
+
+          <p v-else-if="state.nightStatus.awakeCount > 1" class="text-xs text-zinc-500">
+            当前不止你一人醒来，无法偷看点数
+          </p>
+        </div>
+      </template>
+      <p v-else class="text-zinc-800 text-sm">请保持闭眼，等待播报...</p>
+
+      <div v-if="state.me.myPeekResults.length" class="text-xs text-sky-500/80 space-y-1">
+        <div v-for="pk in state.me.myPeekResults" :key="pk.hour">
+          已查验：{{ pk.targetName }} 是 {{ pk.targetDice.join('/') }} 点
+        </div>
+      </div>
+    </div>
+
+    <!-- 共犯选择 / 确认阶段 -->
+    <div v-if="state.phase === 'ACCOMPLICE'" class="my-auto space-y-4 text-center">
+      <template v-if="state.me.needPickAccomplice">
+        <p class="text-red-400 font-bold">请选择 {{ state.me.targetAccompliceCount }} 名共犯</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button v-for="p in otherPlayers" :key="p.id" @click="toggleAccomplice(p.id)"
+            :class="selectedAccomplices.includes(p.id) ? 'border-red-500 bg-red-950' : 'border-zinc-800 bg-zinc-900'"
+            class="p-3 rounded-lg border">{{ p.name }}</button>
+        </div>
+        <button @click="submitAccomplices" :disabled="selectedAccomplices.length !== state.me.targetAccompliceCount"
+          class="w-full py-3 rounded-lg bg-red-700 disabled:bg-zinc-800 font-bold">确认共犯</button>
+      </template>
+      <template v-else-if="state.me.knownAllies.length">
+        <p class="text-amber-400 font-bold">🤝 你的隐藏同伙信息</p>
+        <div v-for="a in state.me.knownAllies" :key="a.id" class="p-3 rounded-lg bg-zinc-900">
+          {{ getPlayerName(a.id) }} — <span class="text-red-400">{{ a.tag }}</span>
+        </div>
+      </template>
+      <p v-else class="text-zinc-600">请闭眼等待共犯阶段结束...</p>
+    </div>
+
+    <!-- 白天讨论 & 投票阶段 -->
+    <div v-if="state.phase === 'VOTE'" class="space-y-4">
+      <div class="p-3 rounded-lg bg-zinc-900 text-xs space-y-1 text-zinc-400">
+        <div>我的底牌：{{ state.me.role === 'THIEF' ? '🕵️ 奶酪大盗' : '🐭 贪睡鼠' }}（{{ state.me.dice.join('/') }}点）</div>
+        <div v-for="pk in state.me.myPeekResults" :key="pk.hour">查验记录：{{ pk.targetName }} = {{ pk.targetDice.join('/') }} 点</div>
+        <div v-for="a in state.me.knownAllies" :key="a.id">同伙：{{ getPlayerName(a.id) }}（{{ a.tag }}）</div>
+      </div>
+
+      <p class="font-bold text-amber-400">投票指认奶酪大盗（全员投完自动开票）：</p>
+      <div class="grid grid-cols-2 gap-2">
+        <button v-for="p in state.players" :key="p.id" @click="emit('cast_vote', { targetId: p.id })"
+          :class="state.me.votedFor === p.id ? 'border-amber-400 bg-amber-950' : 'border-zinc-800 bg-zinc-900'"
+          class="p-3 rounded-lg border flex justify-between items-center text-sm">
+          <span class="truncate">{{ p.name }}</span>
+          <span v-if="p.hasVoted" class="text-emerald-500 text-xs">已投</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 结算与上帝视角时间轴 -->
+    <div v-if="state.phase === 'RESULT'" class="space-y-4">
+      <div class="p-4 rounded-xl text-center font-bold text-xl"
+        :class="state.result.winner === 'SLEEPYHEADS' ? 'bg-sky-950 text-sky-300' : 'bg-red-950 text-red-300'">
+        {{ state.result.winner === 'SLEEPYHEADS' ? '🏆 贪睡鼠阵营获胜！' : '🧀 奶酪大盗阵营获胜！' }}
+      </div>
+      <div class="space-y-2 text-sm bg-zinc-900 p-3 rounded-lg">
+        <div class="text-zinc-400 text-xs">全员身份公开：</div>
+        <div v-for="p in state.players" :key="p.id" class="flex justify-between">
+          <span>{{ p.name }}（{{ p.dice.join('/') }}点）</span>
+          <span>
+            {{ p.role === 'THIEF' ? '🕵️大盗' : p.isAccomplice ? '🤝共犯' : '🐭贪睡鼠' }}
+            · {{ state.result.tally[p.id] || 0 }}票
+          </span>
+        </div>
+      </div>
+      <div class="space-y-1 text-xs bg-zinc-900 p-3 rounded-lg text-zinc-300">
+        <div class="text-zinc-500 mb-1">📜 夜晚复盘时间轴：</div>
+        <div v-if="!state.result.timeline.length" class="text-zinc-500">本局夜晚风平浪静</div>
+        <div v-for="(log, i) in state.result.timeline" :key="i">• {{ log }}</div>
+      </div>
+      <button v-if="isHost" @click="emit('back_to_lobby')" class="w-full py-3 rounded-lg bg-amber-500 text-black font-bold">
+        返回房间再来一局
+      </button>
+      <p v-else class="text-center text-zinc-500 text-xs">等待房主开启下一局...</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const { createApp, ref, computed } = Vue;
+const socket = io();
+
+const getOrCreatePlayerId = () => {
+  let id = localStorage.getItem('ct_player_id');
+  if (!id) {
+    id = 'p_' + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem('ct_player_id', id);
+  }
+  return id;
+};
+
+createApp({
+  setup() {
+    const playerId = getOrCreatePlayerId();
+    const urlRoom = new URLSearchParams(window.location.search).get('room') || '';
+    const name = ref(localStorage.getItem('ct_name') || '');
+    const inputRoomCode = ref(urlRoom || localStorage.getItem('ct_room') || '');
+    const state = ref(null);
+    const err = ref('');
+    const copied = ref(false);
+    const revealCard = ref(false);
+    const selectedAccomplices = ref([]);
+    let lastSpoken = '';
+
+    const isHost = computed(() => state.value?.hostId === playerId);
+    const otherPlayers = computed(() => (state.value?.players || []).filter(p => p.id !== playerId));
+    const readyCount = computed(() => (state.value?.players || []).filter(p => p.ready).length);
+    const phaseLabel = computed(() => ({
+      LOBBY: '组局中', PREPARE: '看牌准备', NIGHT_HOUR: '夜晚',
+      ACCOMPLICE: '共犯阶段', VOTE: '白天投票', RESULT: '复盘'
+    }[state.value?.phase] || ''));
+
+    const speak = (text) => {
+      if (!text || text === lastSpoken || !window.speechSynthesis) return;
+      lastSpoken = text;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-CN';
+      u.rate = 0.95;
+      window.speechSynthesis.speak(u);
+    };
+
+    socket.on('state_update', (newState) => {
+      state.value = newState;
+      if (newState.hostId === playerId && newState.announcement) {
+        speak(newState.announcement);
+      }
+      if (newState.phase !== 'ACCOMPLICE') selectedAccomplices.value = [];
+    });
+
+    // Socket 重连后自动回房（如果旧房间已过期则自动清除缓存）
+    socket.on('connect', () => {
+      const savedRoom = localStorage.getItem('ct_room');
+      if (savedRoom && name.value && !urlRoom) {
+        socket.emit('join_room', { roomCode: savedRoom, playerId, name: name.value }, (res) => {
+          if (!res.ok) localStorage.removeItem('ct_room');
+        });
+      }
+    });
+
+    const joinRoom = () => {
+      err.value = '';
+      localStorage.setItem('ct_name', name.value.trim());
+      socket.emit('join_room', { roomCode: inputRoomCode.value, playerId, name: name.value }, (res) => {
+        if (!res.ok) return (err.value = res.msg);
+        localStorage.setItem('ct_room', res.roomCode);
+      });
+    };
+
+    const leaveRoom = () => {
+      socket.emit('leave_room');
+      localStorage.removeItem('ct_room');
+      state.value = null;
+      inputRoomCode.value = '';
+    };
+
+    const copyInviteLink = async () => {
+      const url = `${window.location.origin}/?room=${state.value.roomCode}`;
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch {
+        const input = document.createElement('input');
+        input.value = url;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+      }
+      copied.value = true;
+      setTimeout(() => (copied.value = false), 1500);
+    };
+
+    const startGame = () => {
+      if (window.speechSynthesis) {
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+      }
+      if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
+      socket.emit('start_game');
+    };
+
+    const emit = (ev, payload) => socket.emit(ev, payload);
+
+    const toggleAccomplice = (id) => {
+      const idx = selectedAccomplices.value.indexOf(id);
+      if (idx >= 0) selectedAccomplices.value.splice(idx, 1);
+      else if (selectedAccomplices.value.length < state.value.me.targetAccompliceCount) {
+        selectedAccomplices.value.push(id);
+      }
+    };
+
+    const submitAccomplices = () => emit('pick_accomplices', { targetIds: selectedAccomplices.value });
+    const getPlayerName = (id) => state.value?.players.find(p => p.id === id)?.name || '未知';
+
+    return {
+      name, inputRoomCode, state, err, copied, revealCard, selectedAccomplices,
+      isHost, otherPlayers, readyCount, phaseLabel, joinRoom, leaveRoom,
+      copyInviteLink, startGame, emit, toggleAccomplice, submitAccomplices, getPlayerName
+    };
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
