@@ -3,22 +3,33 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>奶酪大盗 H5 联机助手</title>
+  <title>奶酪大盗 H5 联机助手 v2</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <style>
-    body { -webkit-touch-callout: none; -webkit-user-select: none; }
+    body {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .hold-zone {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+      touch-action: none;
+    }
   </style>
 </head>
-<body class="bg-black text-zinc-200 min-h-screen select-none">
+<body class="bg-black text-zinc-200 min-h-screen">
 <div id="app" class="max-w-md mx-auto p-4 min-h-screen flex flex-col justify-between">
 
   <!-- 1. 未进房：创建/加入 -->
   <div v-if="!state" class="my-auto space-y-4">
     <div class="text-center space-y-1">
       <h1 class="text-3xl font-bold text-amber-400">🧀 奶酪大盗</h1>
-      <p class="text-xs text-zinc-500">线下聚会防作弊联机辅助工具</p>
+      <p class="text-xs text-zinc-500">5–8 人标准联机助手 v2</p>
     </div>
     <input v-model="name" maxlength="12" placeholder="输入你的昵称"
       class="w-full p-3 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-amber-500" />
@@ -58,32 +69,65 @@
         </div>
       </div>
 
-      <div class="p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 space-y-1">
-        <div>💡 规则提示：4人局双骰无共犯；5-8人局单骰含共犯与独醒查验。</div>
-        <div>🔇 建议：仅房主手机开外放语音，其余人调低亮度并静音。</div>
+      <!-- 房主调节每点操作时长 -->
+      <div class="p-3 rounded-lg bg-zinc-950 border border-zinc-800 space-y-2">
+        <div class="flex justify-between items-center text-xs text-zinc-400">
+          <span>⏱️ 夜晚每点睁眼时长</span>
+          <span class="text-amber-400 font-mono">{{ state.nightHourMs / 1000 }} 秒（另含闭眼缓冲）</span>
+        </div>
+        <div v-if="isHost" class="grid grid-cols-3 gap-2">
+          <button v-for="opt in durationOptions" :key="opt.ms"
+            @click="emit('set_night_duration', { ms: opt.ms })"
+            :class="state.nightHourMs === opt.ms ? 'bg-amber-500 text-black font-bold border-amber-400' : 'bg-zinc-900 text-zinc-400 border-zinc-800'"
+            class="py-1.5 rounded border text-xs">
+            {{ opt.label }}
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-lg bg-zinc-950 border border-zinc-800 text-xs text-zinc-400 space-y-1 leading-relaxed">
+        <div>🎲 5–8 人标准单骰：大盗醒来自动偷奶酪，同点醒来者会目击抓现行。</div>
+        <div>🤝 帮凶规则：6 点后大盗统一手动选 1 人（5–6人）或 2 人（7–8人）。</div>
+        <div>🔇 线下建议：仅房主手机开外放语音，其余人调低亮度并静音。</div>
       </div>
 
       <button v-if="isHost" @click="startGame" :disabled="state.players.length < state.minPlayers"
         class="w-full py-3 rounded-lg bg-amber-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-black font-bold">
-        开始发牌（当前 {{ state.players.length }} 人，需 {{ state.minPlayers }}-8 人）
+        开始发牌（当前 {{ state.players.length }} 人，需 {{ state.minPlayers }}–8 人）
       </button>
       <p v-else class="text-center text-zinc-500 text-sm">等待房主开始游戏...</p>
     </div>
 
     <!-- 准备看牌阶段 -->
     <div v-if="state.phase === 'PREPARE'" class="my-auto text-center space-y-6">
-      <p class="text-zinc-400 text-sm">请遮挡屏幕，按住下方卡片查看你的身份与点数</p>
+      <p class="text-zinc-400 text-sm">请遮挡屏幕，按住下方卡片查看你的身份与醒来时间</p>
+
       <div @touchstart.prevent="revealCard = true" @touchend="revealCard = false" @touchcancel="revealCard = false"
            @mousedown="revealCard = true" @mouseup="revealCard = false" @mouseleave="revealCard = false"
-           class="p-8 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+           @contextmenu.prevent
+           class="hold-zone p-7 rounded-2xl bg-zinc-950 border border-zinc-800 cursor-pointer min-h-[210px] flex flex-col items-center justify-center">
         <template v-if="revealCard">
           <div class="text-2xl font-bold" :class="state.me.role === 'THIEF' ? 'text-red-400' : 'text-sky-400'">
             {{ state.me.role === 'THIEF' ? '🕵️ 奶酪大盗' : '🐭 贪睡鼠' }}
           </div>
-          <div class="text-4xl font-mono text-amber-400 mt-3">🎲 {{ state.me.dice.join(' / ') }} 点</div>
+          <!-- 六面实体图形骰子 -->
+          <div class="mt-4 flex flex-col items-center gap-2">
+            <div class="w-16 h-16 rounded-xl bg-zinc-900 border-2 border-amber-500/70 p-2 grid grid-cols-3 grid-rows-3 gap-1">
+              <div v-for="cell in 9" :key="cell" class="flex items-center justify-center">
+                <span v-if="hasPip(state.me.die, cell)"
+                  :class="state.me.die === 1 || state.me.die === 4 ? 'bg-red-400' : 'bg-amber-400'"
+                  class="w-2.5 h-2.5 rounded-full"></span>
+              </div>
+            </div>
+            <div class="text-base text-amber-400 font-bold">你将在凌晨 {{ state.me.die }} 点醒来</div>
+          </div>
         </template>
-        <div v-else class="text-zinc-600 py-6">👆 按住此处查看底牌</div>
+        <div v-else class="text-zinc-500 space-y-2">
+          <div class="text-2xl">🔒</div>
+          <div>按住此处查看底牌，松手立刻隐藏</div>
+        </div>
       </div>
+
       <div class="text-xs text-zinc-500">
         准备进度：{{ readyCount }} / {{ state.players.length }}
       </div>
@@ -93,81 +137,191 @@
       </button>
     </div>
 
-    <!-- 夜晚 1-6 点阶段（纯黑极暗配色，防屏幕反光照亮人脸） -->
-    <div v-if="state.phase === 'NIGHT_HOUR'" class="my-auto text-center space-y-5">
-      <div class="text-6xl font-mono text-zinc-700">{{ state.currentHour ? state.currentHour + ' 点' : '🌙' }}</div>
+    <!-- 夜晚：入夜过渡 / 1-6点 / 每点闭眼缓冲（极暗低反光配色） -->
+    <div v-if="['NIGHT_INTRO', 'NIGHT_HOUR', 'NIGHT_CLOSING'].includes(state.phase)"
+         class="my-auto text-center space-y-5">
 
-      <template v-if="state.me.amIAwake">
-        <div class="p-4 rounded-xl bg-zinc-950 border border-amber-900/50 space-y-3">
-          <p class="text-amber-500 font-bold">轮到你醒来！请抬头环顾桌面</p>
-          <p class="text-sm text-zinc-400">
-            奶酪状态：{{ state.nightStatus.cheeseStillHere ? '🧀 还在桌上' : '💨 已被偷走' }}
-          </p>
+      <!-- 暗色倒计时条 -->
+      <div class="space-y-1.5">
+        <div class="text-xs text-zinc-600 tracking-wider">
+          <template v-if="state.phase === 'NIGHT_INTRO'">🌙 天黑请闭眼，准备入夜</template>
+          <template v-else-if="state.phase === 'NIGHT_CLOSING'">🙈 {{ state.currentHour }} 点结束，请闭眼</template>
+          <template v-else>🌙 当前全局时间</template>
+        </div>
+        <div class="text-5xl font-mono text-zinc-700">
+          {{ state.phase === 'NIGHT_HOUR' ? '凌晨 ' + state.currentHour + ' 点' : '🌙' }}
+        </div>
+        <div v-if="countdownTotal > 0" class="w-48 mx-auto h-1 bg-zinc-900 rounded-full overflow-hidden">
+          <div class="h-full bg-amber-800/80 transition-all duration-100" :style="{ width: countdownPct + '%' }"></div>
+        </div>
+        <div v-if="countdownSec > 0" class="text-xs font-mono text-zinc-700">{{ countdownSec }}s</div>
+      </div>
 
-          <button v-if="state.me.canSteal" @click="emit('steal_cheese')"
-            class="w-full py-3 rounded-lg bg-red-900 active:bg-red-800 text-red-100 font-bold">
-            🧀 悄悄偷走奶酪
-          </button>
+      <!-- 轮到本人醒来 -->
+      <template v-if="state.phase === 'NIGHT_HOUR' && state.me.amIAwake">
+        <div class="p-4 rounded-xl bg-zinc-950 border border-amber-900/50 space-y-3 text-left">
+          <div class="text-center text-amber-500 font-bold">👀 轮到你醒来！</div>
 
-          <div v-if="state.me.canPeek" class="space-y-2 pt-2">
-            <p class="text-xs text-sky-400">你独自醒来，点击一名玩家偷看其点数：</p>
-            <div class="grid grid-cols-2 gap-2">
-              <button v-for="p in otherPlayers" :key="p.id" @click="emit('peek_player', { targetId: p.id })"
-                class="p-2 rounded bg-zinc-900 border border-zinc-700 text-sm">{{ p.name }}</button>
+          <!-- 情况1：本人是大盗（自动偷走） -->
+          <template v-if="state.me.role === 'THIEF'">
+            <div class="p-3 rounded-lg bg-red-950/60 border border-red-900/60 text-red-300 text-sm text-center">
+              🧀 你已悄悄偷走奶酪！
             </div>
-          </div>
+            <div v-if="state.nightStatus.awakeOthers.length"
+                 class="p-3 rounded-lg bg-amber-950/50 border border-amber-800/60 text-amber-300 text-xs">
+              ⚠️ 注意：<strong>{{ state.nightStatus.awakeOthers.map(p => p.name).join('、') }}</strong> 与你同点醒来，亲眼目击了你偷奶酪！
+            </div>
+            <div v-else class="text-xs text-zinc-500 text-center">
+              当前只有你一人醒来，无人目击。
+            </div>
+          </template>
 
-          <p v-else-if="state.nightStatus.awakeCount > 1" class="text-xs text-zinc-500">
-            当前不止你一人醒来，无法偷看点数
-          </p>
+          <!-- 情况2：本人是贪睡鼠 -->
+          <template v-else>
+            <!-- 抓现行弹窗提示 -->
+            <div v-if="state.nightStatus.witnessedThief"
+                 class="p-3 rounded-lg bg-red-950/80 border border-red-700 text-red-200 text-sm text-center font-bold">
+              🚨 抓现行！你亲眼看到【{{ state.nightStatus.witnessedThief.name }}】偷走了奶酪！
+            </div>
+            <!-- 正常查看奶酪状态 -->
+            <div v-else class="p-2.5 rounded-lg bg-zinc-900/80 text-sm text-center text-zinc-300">
+              奶酪状态：{{ state.nightStatus.cheeseStillHere ? '🧀 还在桌上（大盗在后面几点）' : '💨 已被偷走（大盗在前面几点）' }}
+            </div>
+
+            <!-- 同醒名单 -->
+            <div v-if="state.nightStatus.awakeOthers.length" class="text-xs text-zinc-400 text-center">
+              与你同点醒来：{{ state.nightStatus.awakeOthers.map(p => p.name).join('、') }}
+            </div>
+
+            <!-- 独醒查验 -->
+            <div v-if="state.me.canPeek" class="space-y-2 pt-1">
+              <p class="text-xs text-sky-400 text-center">你独自醒来，点击一名玩家偷看其点数：</p>
+              <div class="grid grid-cols-2 gap-2">
+                <button v-for="p in otherPlayers" :key="p.id" @click="emit('peek_player', { targetId: p.id })"
+                  class="p-2.5 rounded-lg bg-zinc-900 border border-zinc-700 active:border-sky-400 text-sm text-zinc-200">
+                  {{ p.name }}
+                </button>
+              </div>
+            </div>
+          </template>
         </div>
       </template>
-      <p v-else class="text-zinc-800 text-sm">请保持闭眼，等待播报...</p>
+      <p v-else class="text-zinc-800 text-sm">请保持闭眼，等待语音播报...</p>
 
-      <div v-if="state.me.myPeekResults.length" class="text-xs text-sky-500/80 space-y-1">
+      <!-- 本人夜晚已查验到的即时回显 -->
+      <div v-if="state.phase === 'NIGHT_HOUR' && state.me.amIAwake && state.me.myPeekResults.length"
+           class="text-xs text-sky-400/90 space-y-1">
         <div v-for="pk in state.me.myPeekResults" :key="pk.hour">
-          已查验：{{ pk.targetName }} 是 {{ pk.targetDice.join('/') }} 点
+          🔍 查验结果：{{ pk.targetName }} 是 {{ pk.targetDie }} 点
         </div>
+      </div>
+
+      <!-- 防忘记点数：极暗按住偷看小按钮 -->
+      <div class="pt-4">
+        <button @touchstart.prevent="peekMyDie = true" @touchend="peekMyDie = false" @touchcancel="peekMyDie = false"
+                @mousedown="peekMyDie = true" @mouseup="peekMyDie = false" @mouseleave="peekMyDie = false"
+                @contextmenu.prevent
+                class="hold-zone px-4 py-2 rounded-lg bg-zinc-950 border border-zinc-900 text-xs text-zinc-700">
+          {{ peekMyDie ? '我的点数：凌晨 ' + state.me.die + ' 点（' + (state.me.role === 'THIEF' ? '大盗' : '贪睡鼠') + '）' : '忘记点数？按住暗看' }}
+        </button>
       </div>
     </div>
 
-    <!-- 共犯选择 / 确认阶段 -->
-    <div v-if="state.phase === 'ACCOMPLICE'" class="my-auto space-y-4 text-center">
-      <template v-if="state.me.needPickAccomplice">
-        <p class="text-red-400 font-bold">请选择 {{ state.me.targetAccompliceCount }} 名共犯</p>
+    <!-- 帮凶选择 & 闭眼缓冲阶段 -->
+    <div v-if="['ACCOMPLICE', 'ACCOMPLICE_CLOSING'].includes(state.phase)" class="my-auto space-y-4 text-center">
+      <template v-if="state.phase === 'ACCOMPLICE' && state.me.needPickAccomplice">
+        <div class="space-y-1">
+          <p class="text-red-400 font-bold text-lg">🕵️ 请选择 {{ state.me.targetAccompliceCount }} 名帮凶</p>
+          <p class="text-xs text-zinc-500">选好后点击确认，系统会播报“大家请闭眼”并留出缓冲时间</p>
+        </div>
         <div class="grid grid-cols-2 gap-2">
           <button v-for="p in otherPlayers" :key="p.id" @click="toggleAccomplice(p.id)"
-            :class="selectedAccomplices.includes(p.id) ? 'border-red-500 bg-red-950' : 'border-zinc-800 bg-zinc-900'"
-            class="p-3 rounded-lg border">{{ p.name }}</button>
+            :class="selectedAccomplices.includes(p.id) ? 'border-red-500 bg-red-950 text-red-100' : 'border-zinc-800 bg-zinc-900 text-zinc-300'"
+            class="p-3 rounded-lg border text-sm">
+            {{ p.name }}
+          </button>
         </div>
         <button @click="submitAccomplices" :disabled="selectedAccomplices.length !== state.me.targetAccompliceCount"
-          class="w-full py-3 rounded-lg bg-red-700 disabled:bg-zinc-800 font-bold">确认共犯</button>
+          class="w-full py-3 rounded-lg bg-red-700 active:bg-red-600 disabled:bg-zinc-800 disabled:text-zinc-500 font-bold">
+          确认帮凶并结束（已选 {{ selectedAccomplices.length }} / {{ state.me.targetAccompliceCount }}）
+        </button>
       </template>
-      <template v-else-if="state.me.knownAllies.length">
-        <p class="text-amber-400 font-bold">🤝 你的隐藏同伙信息</p>
-        <div v-for="a in state.me.knownAllies" :key="a.id" class="p-3 rounded-lg bg-zinc-900">
-          {{ getPlayerName(a.id) }} — <span class="text-red-400">{{ a.tag }}</span>
+
+      <template v-else-if="state.phase === 'ACCOMPLICE_CLOSING'">
+        <div class="text-3xl">🙈</div>
+        <p class="text-zinc-400 font-bold">帮凶已确认，请闭眼等待天亮...</p>
+        <div v-if="countdownTotal > 0" class="w-48 mx-auto h-1 bg-zinc-900 rounded-full overflow-hidden">
+          <div class="h-full bg-amber-800/80 transition-all duration-100" :style="{ width: countdownPct + '%' }"></div>
         </div>
+        <p class="text-xs text-zinc-600">天亮睁眼后，所有人可按住手机顶部卡片确认最新身份</p>
       </template>
-      <p v-else class="text-zinc-600">请闭眼等待共犯阶段结束...</p>
+
+      <template v-else>
+        <div class="text-3xl text-zinc-800">🌙</div>
+        <p class="text-zinc-700 text-sm">帮凶阶段进行中，请保持闭眼...</p>
+      </template>
     </div>
 
     <!-- 白天讨论 & 投票阶段 -->
     <div v-if="state.phase === 'VOTE'" class="space-y-4">
-      <div class="p-3 rounded-lg bg-zinc-900 text-xs space-y-1 text-zinc-400">
-        <div>我的底牌：{{ state.me.role === 'THIEF' ? '🕵️ 奶酪大盗' : '🐭 贪睡鼠' }}（{{ state.me.dice.join('/') }}点）</div>
-        <div v-for="pk in state.me.myPeekResults" :key="pk.hour">查验记录：{{ pk.targetName }} = {{ pk.targetDice.join('/') }} 点</div>
-        <div v-for="a in state.me.knownAllies" :key="a.id">同伙：{{ getPlayerName(a.id) }}（{{ a.tag }}）</div>
+      <!-- 按住显示、松手立刻隐藏的防偷窥底牌框 -->
+      <div @touchstart.prevent="revealDaySecret = true" @touchend="revealDaySecret = false" @touchcancel="revealDaySecret = false"
+           @mousedown="revealDaySecret = true" @mouseup="revealDaySecret = false" @mouseleave="revealDaySecret = false"
+           @contextmenu.prevent
+           class="hold-zone p-4 rounded-xl bg-zinc-950 border border-zinc-800 cursor-pointer">
+        <template v-if="revealDaySecret">
+          <div class="flex items-center gap-3 pb-2 border-b border-zinc-800">
+            <!-- 迷你图形骰子 -->
+            <div class="w-10 h-10 shrink-0 rounded-lg bg-zinc-900 border border-amber-500/70 p-1.5 grid grid-cols-3 grid-rows-3 gap-0.5">
+              <div v-for="cell in 9" :key="cell" class="flex items-center justify-center">
+                <span v-if="hasPip(state.me.die, cell)"
+                  :class="state.me.die === 1 || state.me.die === 4 ? 'bg-red-400' : 'bg-amber-400'"
+                  class="w-1.5 h-1.5 rounded-full"></span>
+              </div>
+            </div>
+            <div>
+              <div class="font-bold text-sm" :class="state.me.role === 'THIEF' ? 'text-red-400' : state.me.knownAllies.length ? 'text-amber-400' : 'text-sky-400'">
+                {{ state.me.role === 'THIEF' ? '🕵️ 奶酪大盗' : state.me.knownAllies.length ? '🤝 贪睡鼠（已被选为帮凶）' : '🐭 贪睡鼠（好人）' }}
+              </div>
+              <div class="text-xs text-zinc-400">我的醒来时间：凌晨 {{ state.me.die }} 点</div>
+            </div>
+          </div>
+
+          <div class="pt-2 space-y-1.5 text-xs">
+            <div v-if="state.me.knownAllies.length" class="p-2 rounded bg-red-950/50 border border-red-900/50 text-red-200 space-y-1">
+              <div class="font-bold text-amber-400">🤝 隐藏同伙（你的胜利阵营：大盗方）：</div>
+              <div v-for="a in state.me.knownAllies" :key="a.id">
+                • {{ getPlayerName(a.id) }} — {{ a.tag }}
+              </div>
+            </div>
+            <div v-for="w in state.me.myWitnesses" :key="w.hour" class="p-2 rounded bg-red-950/60 text-red-300">
+              🚨 目击记录：{{ w.hour }}点亲眼看到【{{ w.thiefName }}】偷走了奶酪！
+            </div>
+            <div v-for="pk in state.me.myPeekResults" :key="pk.hour" class="p-2 rounded bg-sky-950/50 text-sky-300">
+              🔍 查验记录：{{ pk.hour }}点查验【{{ pk.targetName }}】= {{ pk.targetDie }} 点
+            </div>
+            <div v-if="!state.me.knownAllies.length && !state.me.myWitnesses.length && !state.me.myPeekResults.length"
+                 class="text-zinc-500">
+              暂无额外隐藏线索
+            </div>
+          </div>
+        </template>
+        <div v-else class="flex items-center justify-between text-sm text-zinc-400 py-1">
+          <span>🔒 按住查看底牌、帮凶与线索</span>
+          <span class="text-xs text-zinc-600">松手即藏</span>
+        </div>
       </div>
 
-      <p class="font-bold text-amber-400">投票指认奶酪大盗（全员投完自动开票）：</p>
-      <div class="grid grid-cols-2 gap-2">
-        <button v-for="p in state.players" :key="p.id" @click="emit('cast_vote', { targetId: p.id })"
-          :class="state.me.votedFor === p.id ? 'border-amber-400 bg-amber-950' : 'border-zinc-800 bg-zinc-900'"
-          class="p-3 rounded-lg border flex justify-between items-center text-sm">
-          <span class="truncate">{{ p.name }}</span>
-          <span v-if="p.hasVoted" class="text-emerald-500 text-xs">已投</span>
-        </button>
+      <div class="space-y-2">
+        <p class="font-bold text-amber-400 text-sm">🗳️ 投票指认奶酪大盗（全员投完自动开票）：</p>
+        <div class="grid grid-cols-2 gap-2">
+          <button v-for="p in state.players" :key="p.id" @click="emit('cast_vote', { targetId: p.id })"
+            :class="state.me.votedFor === p.id ? 'border-amber-400 bg-amber-950 text-amber-100' : 'border-zinc-800 bg-zinc-900 text-zinc-200'"
+            class="p-3 rounded-lg border flex justify-between items-center text-sm">
+            <span class="truncate">{{ p.name }}</span>
+            <span v-if="p.hasVoted" class="text-emerald-500 text-xs shrink-0 ml-1">已投</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -178,16 +332,26 @@
         {{ state.result.winner === 'SLEEPYHEADS' ? '🏆 贪睡鼠阵营获胜！' : '🧀 奶酪大盗阵营获胜！' }}
       </div>
       <div class="space-y-2 text-sm bg-zinc-900 p-3 rounded-lg">
-        <div class="text-zinc-400 text-xs">全员身份公开：</div>
-        <div v-for="p in state.players" :key="p.id" class="flex justify-between">
-          <span>{{ p.name }}（{{ p.dice.join('/') }}点）</span>
-          <span>
-            {{ p.role === 'THIEF' ? '🕵️大盗' : p.isAccomplice ? '🤝共犯' : '🐭贪睡鼠' }}
-            · {{ state.result.tally[p.id] || 0 }}票
+        <div class="text-zinc-400 text-xs">全员身份与点数公开：</div>
+        <div v-for="p in state.players" :key="p.id" class="flex justify-between items-center py-0.5">
+          <div class="flex items-center gap-2">
+            <!-- 结算页小骰子 -->
+            <div class="w-6 h-6 shrink-0 rounded bg-zinc-950 border border-amber-500/60 p-1 grid grid-cols-3 grid-rows-3 gap-0.5">
+              <div v-for="cell in 9" :key="cell" class="flex items-center justify-center">
+                <span v-if="hasPip(p.die, cell)"
+                  :class="p.die === 1 || p.die === 4 ? 'bg-red-400' : 'bg-amber-400'"
+                  class="w-1 h-1 rounded-full"></span>
+              </div>
+            </div>
+            <span>{{ p.name }}（{{ p.die }}点）</span>
+          </div>
+          <span class="text-xs">
+            {{ p.role === 'THIEF' ? '🕵️大盗' : p.isAccomplice ? '🤝帮凶' : '🐭贪睡鼠' }}
+            · <strong class="text-amber-400">{{ state.result.tally[p.id] || 0 }}票</strong>
           </span>
         </div>
       </div>
-      <div class="space-y-1 text-xs bg-zinc-900 p-3 rounded-lg text-zinc-300">
+      <div class="space-y-1 text-xs bg-zinc-900 p-3 rounded-lg text-zinc-300 leading-relaxed">
         <div class="text-zinc-500 mb-1">📜 夜晚复盘时间轴：</div>
         <div v-if="!state.result.timeline.length" class="text-zinc-500">本局夜晚风平浪静</div>
         <div v-for="(log, i) in state.result.timeline" :key="i">• {{ log }}</div>
@@ -201,8 +365,17 @@
 </div>
 
 <script>
-const { createApp, ref, computed } = Vue;
+const { createApp, ref, computed, onMounted, onUnmounted } = Vue;
 const socket = io();
+
+const PIP_MAP = {
+  1: [5],
+  2: [3, 7],
+  3: [3, 5, 7],
+  4: [1, 3, 7, 9],
+  5: [1, 3, 5, 7, 9],
+  6: [1, 3, 4, 6, 7, 9],
+};
 
 const getOrCreatePlayerId = () => {
   let id = localStorage.getItem('ct_player_id');
@@ -223,20 +396,50 @@ createApp({
     const err = ref('');
     const copied = ref(false);
     const revealCard = ref(false);
+    const revealDaySecret = ref(false);
+    const peekMyDie = ref(false);
     const selectedAccomplices = ref([]);
-    let lastSpoken = '';
+
+    const durationOptions = [
+      { label: '快速 10s', ms: 10000 },
+      { label: '标准 14s', ms: 14000 },
+      { label: '慢速 18s', ms: 18000 },
+    ];
+
+    // 倒计时进度条状态（使用服务器剩余毫秒防本地时钟偏差）
+    const countdownTotal = ref(0);
+    const countdownRemain = ref(0);
+    let localEndsAt = 0;
+    let tickTimer = null;
+
+    let lastAnnouncementId = -1;
+    let lastVibratedHour = -1;
+
+    const countdownPct = computed(() =>
+      countdownTotal.value > 0 ? Math.max(0, Math.min(100, (countdownRemain.value / countdownTotal.value) * 100)) : 0
+    );
+    const countdownSec = computed(() => Math.ceil(countdownRemain.value / 1000));
 
     const isHost = computed(() => state.value?.hostId === playerId);
     const otherPlayers = computed(() => (state.value?.players || []).filter(p => p.id !== playerId));
     const readyCount = computed(() => (state.value?.players || []).filter(p => p.ready).length);
     const phaseLabel = computed(() => ({
-      LOBBY: '组局中', PREPARE: '看牌准备', NIGHT_HOUR: '夜晚',
-      ACCOMPLICE: '共犯阶段', VOTE: '白天投票', RESULT: '复盘'
+      LOBBY: '组局中',
+      PREPARE: '看牌准备',
+      NIGHT_INTRO: '入夜闭眼',
+      NIGHT_HOUR: '夜晚',
+      NIGHT_CLOSING: '闭眼缓冲',
+      ACCOMPLICE: '选帮凶',
+      ACCOMPLICE_CLOSING: '闭眼缓冲',
+      VOTE: '白天投票',
+      RESULT: '复盘'
     }[state.value?.phase] || ''));
 
-    const speak = (text) => {
-      if (!text || text === lastSpoken || !window.speechSynthesis) return;
-      lastSpoken = text;
+    const hasPip = (die, cell) => (PIP_MAP[die] || []).includes(cell);
+
+    const speak = (text, id) => {
+      if (!text || id === lastAnnouncementId || !window.speechSynthesis) return;
+      lastAnnouncementId = id;
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'zh-CN';
@@ -244,15 +447,66 @@ createApp({
       window.speechSynthesis.speak(u);
     };
 
-    socket.on('state_update', (newState) => {
-      state.value = newState;
-      if (newState.hostId === playerId && newState.announcement) {
-        speak(newState.announcement);
-      }
-      if (newState.phase !== 'ACCOMPLICE') selectedAccomplices.value = [];
+    const tryVibrate = (pattern) => {
+      try {
+        if (navigator.vibrate) navigator.vibrate(pattern);
+      } catch {}
+    };
+
+    onMounted(() => {
+      tickTimer = setInterval(() => {
+        if (localEndsAt > 0) {
+          countdownRemain.value = Math.max(0, localEndsAt - Date.now());
+        } else {
+          countdownRemain.value = 0;
+        }
+      }, 100);
     });
 
-    // Socket 重连后自动回房（如果旧房间已过期则自动清除缓存）
+    onUnmounted(() => {
+      if (tickTimer) clearInterval(tickTimer);
+    });
+
+    socket.on('state_update', (newState) => {
+      state.value = newState;
+
+      // 更新倒计时
+      if (newState.phaseDurationMs > 0 && newState.phaseRemainingMs > 0) {
+        countdownTotal.value = newState.phaseDurationMs;
+        localEndsAt = Date.now() + newState.phaseRemainingMs;
+        countdownRemain.value = newState.phaseRemainingMs;
+      } else {
+        countdownTotal.value = 0;
+        localEndsAt = 0;
+        countdownRemain.value = 0;
+      }
+
+      // 房主语音播报（基于 announcementId 精确去重）
+      if (newState.hostId === playerId && newState.announcement) {
+        speak(newState.announcement, newState.announcementId);
+      }
+
+      // 抓现行触觉提醒（安卓/支持的浏览器生效）
+      if (
+        newState.phase === 'NIGHT_HOUR' &&
+        newState.nightStatus?.witnessedThief &&
+        lastVibratedHour !== newState.currentHour
+      ) {
+        lastVibratedHour = newState.currentHour;
+        tryVibrate([120, 60, 120]);
+      }
+
+      if (newState.phase !== 'NIGHT_HOUR') {
+        lastVibratedHour = -1;
+      }
+      if (newState.phase !== 'ACCOMPLICE') {
+        selectedAccomplices.value = [];
+      }
+      if (newState.phase !== 'VOTE') {
+        revealDaySecret.value = false;
+      }
+    });
+
     socket.on('connect', () => {
       const savedRoom = localStorage.getItem('ct_room');
       if (savedRoom && name.value && !urlRoom) {
@@ -316,8 +570,9 @@ createApp({
     const getPlayerName = (id) => state.value?.players.find(p => p.id === id)?.name || '未知';
 
     return {
-      name, inputRoomCode, state, err, copied, revealCard, selectedAccomplices,
-      isHost, otherPlayers, readyCount, phaseLabel, joinRoom, leaveRoom,
+      name, inputRoomCode, state, err, copied, revealCard, revealDaySecret, peekMyDie,
+      selectedAccomplices, durationOptions, countdownTotal, countdownPct, countdownSec,
+      isHost, otherPlayers, readyCount, phaseLabel, hasPip, joinRoom, leaveRoom,
       copyInviteLink, startGame, emit, toggleAccomplice, submitAccomplices, getPlayerName
     };
   }
