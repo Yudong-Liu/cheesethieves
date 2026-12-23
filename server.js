@@ -198,7 +198,7 @@ function enterAccompliceOrVote(room) {
     room.announcement = `6点结束，请大盗睁眼，在手机上选择 ${room.targetAccompliceCount} 名共犯`;
   } else {
     room.announcement = '共犯已产生，请确认手机上的同伙信息，5秒后天亮';
-    room.timer = setTimeout(() => startDayVote(room), 5000);
+    room.timer = setTimeout(() => startDayVote(room), 10000);
   }
   broadcastRoom(room);
 }
@@ -415,7 +415,7 @@ io.on('connection', socket => {
     room.announcement = '共犯已选定，请相关玩家在手机确认身份，6秒后天亮';
     broadcastRoom(room);
 
-    room.timer = setTimeout(() => startDayVote(room), 6000);
+    room.timer = setTimeout(() => startDayVote(room), 10000);
   });
 
   // 白天投票
