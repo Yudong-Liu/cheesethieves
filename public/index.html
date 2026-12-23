@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>奶酪大盗 H5 联机助手 v2</title>
+  <title>奶酪大盗 H5 联机助手 v2.1</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <script src="/socket.io/socket.io.js"></script>
@@ -29,7 +29,7 @@
   <div v-if="!state" class="my-auto space-y-4">
     <div class="text-center space-y-1">
       <h1 class="text-3xl font-bold text-amber-400">🧀 奶酪大盗</h1>
-      <p class="text-xs text-zinc-500">5–8 人标准联机助手 v2</p>
+      <p class="text-xs text-zinc-500">5–8 人标准联机助手 v2.1</p>
     </div>
     <input v-model="name" maxlength="12" placeholder="输入你的昵称"
       class="w-full p-3 rounded-lg bg-zinc-900 border border-zinc-700 focus:outline-none focus:border-amber-500" />
@@ -234,13 +234,29 @@
           <p class="text-red-400 font-bold text-lg">🕵️ 请选择 {{ state.me.targetAccompliceCount }} 名帮凶</p>
           <p class="text-xs text-zinc-500">选好后点击确认，系统会播报“大家请闭眼”并留出缓冲时间</p>
         </div>
+
+        <!-- v2.1 新增：大盗专属同醒目击者回顾条 -->
+        <div v-if="state.me.thiefWitnesses && state.me.thiefWitnesses.length"
+             class="p-2.5 rounded-lg bg-amber-950/60 border border-amber-800/70 text-amber-200 text-xs text-left leading-relaxed">
+          ⚠️ 回顾：你在凌晨 {{ state.me.die }} 点偷奶酪时，<strong>{{ state.me.thiefWitnesses.map(w => w.name).join('、') }}</strong> 与你同醒目击了你
+        </div>
+        <div v-else
+             class="p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-900/60 text-emerald-300/90 text-xs text-center">
+          ✅ 回顾：你在凌晨 {{ state.me.die }} 点独自醒来，无人目击，可自由选择
+        </div>
+
         <div class="grid grid-cols-2 gap-2">
           <button v-for="p in otherPlayers" :key="p.id" @click="toggleAccomplice(p.id)"
             :class="selectedAccomplices.includes(p.id) ? 'border-red-500 bg-red-950 text-red-100' : 'border-zinc-800 bg-zinc-900 text-zinc-300'"
-            class="p-3 rounded-lg border text-sm">
-            {{ p.name }}
+            class="p-3 rounded-lg border text-sm flex items-center justify-between gap-1">
+            <span class="truncate">{{ p.name }}</span>
+            <span v-if="isThiefWitness(p.id)"
+              class="shrink-0 px-1.5 py-0.5 rounded bg-red-900/80 border border-red-700/80 text-[10px] text-red-200">
+              目击者
+            </span>
           </button>
         </div>
+
         <button @click="submitAccomplices" :disabled="selectedAccomplices.length !== state.me.targetAccompliceCount"
           class="w-full py-3 rounded-lg bg-red-700 active:bg-red-600 disabled:bg-zinc-800 disabled:text-zinc-500 font-bold">
           确认帮凶并结束（已选 {{ selectedAccomplices.length }} / {{ state.me.targetAccompliceCount }}）
@@ -294,13 +310,24 @@
                 • {{ getPlayerName(a.id) }} — {{ a.tag }}
               </div>
             </div>
+
+            <!-- v2.1 新增：大盗白天的同醒目击记录同步 -->
+            <div v-if="state.me.role === 'THIEF' && state.me.thiefWitnesses && state.me.thiefWitnesses.length"
+                 class="p-2 rounded bg-amber-950/60 border border-amber-900/60 text-amber-200">
+              ⚠️ 目击预警：凌晨 {{ state.me.die }} 点偷奶酪时，被【{{ state.me.thiefWitnesses.map(w => w.name).join('、') }}】同醒目击！
+            </div>
+            <div v-else-if="state.me.role === 'THIEF'"
+                 class="p-2 rounded bg-emerald-950/40 border border-emerald-900/50 text-emerald-300/90">
+              ✅ 行动回顾：凌晨 {{ state.me.die }} 点你独自偷走奶酪，无人目击
+            </div>
+
             <div v-for="w in state.me.myWitnesses" :key="w.hour" class="p-2 rounded bg-red-950/60 text-red-300">
               🚨 目击记录：{{ w.hour }}点亲眼看到【{{ w.thiefName }}】偷走了奶酪！
             </div>
             <div v-for="pk in state.me.myPeekResults" :key="pk.hour" class="p-2 rounded bg-sky-950/50 text-sky-300">
               🔍 查验记录：{{ pk.hour }}点查验【{{ pk.targetName }}】= {{ pk.targetDie }} 点
             </div>
-            <div v-if="!state.me.knownAllies.length && !state.me.myWitnesses.length && !state.me.myPeekResults.length"
+            <div v-if="state.me.role !== 'THIEF' && !state.me.knownAllies.length && !state.me.myWitnesses.length && !state.me.myPeekResults.length"
                  class="text-zinc-500">
               暂无额外隐藏线索
             </div>
@@ -436,6 +463,7 @@ createApp({
     }[state.value?.phase] || ''));
 
     const hasPip = (die, cell) => (PIP_MAP[die] || []).includes(cell);
+    const isThiefWitness = (id) => (state.value?.me?.thiefWitnesses || []).some(w => w.id === id);
 
     const speak = (text, id) => {
       if (!text || id === lastAnnouncementId || !window.speechSynthesis) return;
@@ -572,7 +600,7 @@ createApp({
     return {
       name, inputRoomCode, state, err, copied, revealCard, revealDaySecret, peekMyDie,
       selectedAccomplices, durationOptions, countdownTotal, countdownPct, countdownSec,
-      isHost, otherPlayers, readyCount, phaseLabel, hasPip, joinRoom, leaveRoom,
+      isHost, otherPlayers, readyCount, phaseLabel, hasPip, isThiefWitness, joinRoom, leaveRoom,
       copyInviteLink, startGame, emit, toggleAccomplice, submitAccomplices, getPlayerName
     };
   }
