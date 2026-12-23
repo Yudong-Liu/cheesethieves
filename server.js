@@ -7,7 +7,16 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-app.use(express.static('public'));
+// 禁止缓存 HTML，避免重新部署后手机/微信加载旧版页面导致前后端版本错位
+app.use(express.static('public', {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
+  },
+}));
 
 const PORT = process.env.PORT || 3000;
 // 5-8人标准版默认最少 5 人；测试时可设置环境变量 MIN_PLAYERS=2
@@ -91,6 +100,19 @@ function buildPlayerView(room, viewerId) {
   // 本人目击抓现行记录（仅推送给亲眼目击者）
   const myWitnesses = room.witnesses.filter(w => w.viewerId === me.id);
 
+  // 大盗专属回顾：自己偷奶酪时有哪些同醒目击者（仅推送给大盗本人）
+  const thiefWitnesses =
+    me.role === 'THIEF' && room.cheeseStolenAt !== null
+      ? room.witnesses.map(w => {
+          const wp = room.players.find(p => p.id === w.viewerId);
+          return {
+            id: w.viewerId,
+            name: wp ? wp.name : '未知',
+            hour: w.hour,
+          };
+        })
+      : [];
+
   // 帮凶相认信息（大盗确认后、以及白天投票页展示；严格按 5-8 人规则）
   let knownAllies = [];
   if (['ACCOMPLICE_CLOSING', 'VOTE'].includes(room.phase)) {
@@ -145,6 +167,7 @@ function buildPlayerView(room, viewerId) {
       targetAccompliceCount: room.targetAccompliceCount,
       myPeekResults: room.peeks.filter(pk => pk.by === me.id),
       myWitnesses,
+      thiefWitnesses,
       knownAllies,
     },
     nightStatus: amIAwake
@@ -534,7 +557,7 @@ function getLanIp() {
 }
 
 server.listen(PORT, () => {
-  console.log(`\n🧀 奶酪大盗 H5 v2 联机服务已启动！`);
+  console.log(`\n🧀 奶酪大盗 H5 v2.1 联机服务已启动！`);
   console.log(`   本机访问:   http://localhost:${PORT}`);
   console.log(`   局域网访问: http://${getLanIp()}:${PORT}`);
   console.log(`   最少人数:   ${MIN_PLAYERS} 人（5-8人标准单骰版）\n`);

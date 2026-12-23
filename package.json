@@ -1,6 +1,6 @@
 {
   "name": "cheese-thief-h5",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "奶酪大盗 (Cheese Thief) 5-8人标准版 Web H5 联机辅助工具",
   "main": "server.js",
   "scripts": {
